@@ -23,7 +23,6 @@ except (ValueError, ImportError):
 from lanimret.ansi import AnsiStyle, TerminalOutput
 from lanimret.help_provider import extract_command_at_cursor
 
-MAX_STREAMING_LINES = 400
 PREVIEW_THRESHOLD = 16
 PREVIEW_HEAD_LINES = 5
 PREVIEW_TAIL_LINES = 5
@@ -340,27 +339,26 @@ class CellWidget(Gtk.Box):
 
         buf = self._output_view.get_buffer()
         buf.delete(buf.get_iter_at_offset(self._transient_offset), buf.get_end_iter())
-        visible_lines = min(len(self._output.lines), MAX_STREAMING_LINES)
-        for row in self._output.lines[self._displayed_lines:visible_lines]:
+        head = self._output.head
+        for row in head[self._displayed_lines:]:
             for span in row:
                 self._insert_output_text(span.text, span.style)
-        self._displayed_lines = visible_lines
+        self._displayed_lines = len(head)
         self._transient_offset = buf.get_char_count()
 
-        capped = len(self._output.lines) > MAX_STREAMING_LINES
-        if not capped:
-            for span in self._output.line:
+        tail = list(self._output.tail)
+        shown_tail = tail[-PREVIEW_TAIL_LINES:]
+        hidden = len(tail) - len(shown_tail)
+        if hidden or self._output.dropped_lines:
+            self._insert_output_gap(hidden)
+        for row in [*shown_tail, self._output.line]:
+            for span in row:
                 self._insert_output_text(span.text, span.style)
         if self._output.progress:
-            if capped or self._output.line:
+            if self._output.line:
                 self._insert_output_text("\n", AnsiStyle())
             for span in self._output.progress:
                 self._insert_output_text(span.text, span.style)
-
-        if capped:
-            self._truncation_btn.set_label("Showing the start of the running output")
-            self._truncation_btn.set_sensitive(False)
-            self._truncation_btn.set_visible(True)
 
     def mark_finished(self, exit_code: int, duration_s: float, current_cwd: str) -> None:
         self._is_running = False
@@ -391,6 +389,7 @@ class CellWidget(Gtk.Box):
         self._status_badge.set_tooltip_text(f"Exit code {exit_code} · {dur_str}")
         self._status_badge.set_visible(True)
 
+        self._output.commit_line(newline=False)
         self._render_finished_output()
         self.update_cwd_drift(current_cwd)
 
@@ -459,15 +458,15 @@ class CellWidget(Gtk.Box):
 
     def _render_finished_output(self) -> None:
         lines = self._output.lines
-        if self._output.line:
-            lines = [*lines, self._output.line]
         line_count = len(lines)
         has_preview = line_count > PREVIEW_THRESHOLD
 
         self._truncation_btn.set_sensitive(True)
         self._truncation_btn.set_visible(has_preview)
         self._truncation_btn.set_label(
-            "Show preview" if self._show_full_output else f"Show all {line_count} lines"
+            "Show preview" if self._show_full_output else
+            f"Show {line_count} retained lines" if self._output.dropped_lines else
+            f"Show all {line_count} lines"
         )
 
         self._output_view.get_buffer().set_text("")
@@ -476,12 +475,24 @@ class CellWidget(Gtk.Box):
             for row in lines[:PREVIEW_HEAD_LINES]:
                 for span in row:
                     self._insert_output_text(span.text, span.style)
-            self._insert_output_text(f"… {hidden_count} lines hidden …\n", AnsiStyle())
+            self._insert_output_gap(hidden_count)
             lines = lines[-PREVIEW_TAIL_LINES:]
 
-        for row in lines:
+        for index, row in enumerate(lines):
+            if self._show_full_output and index == len(self._output.head) and self._output.dropped_lines:
+                self._insert_output_gap(0)
             for span in row:
                 self._insert_output_text(span.text, span.style)
+
+    def _insert_output_gap(self, hidden: int) -> None:
+        dropped = self._output.dropped_lines
+        parts = []
+        if hidden:
+            parts.append(f"{hidden} lines hidden")
+        if dropped:
+            suffix = "line" if dropped == 1 else "lines"
+            parts.append(f"{dropped} {suffix} discarded")
+        self._insert_output_text(f"… {', '.join(parts)} …\n", AnsiStyle())
 
     def _trigger_run(self, advance: bool) -> None:
         if not self._is_running and self._on_run:

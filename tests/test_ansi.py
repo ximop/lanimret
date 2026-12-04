@@ -63,3 +63,18 @@ def test_streaming_carriage_return_replaces_current_line():
     output.feed("\ndone")
     assert "".join(span.text for span in output.lines[0]) == "loading 50%\n"
     assert output.line[0].text == "done"
+
+
+def test_terminal_output_retains_first_and_last_hundred_lines():
+    output = TerminalOutput()
+    for number in range(1, 2001):
+        output.feed(f"line {number}\r\n")
+    output.feed("last line")
+    output.commit_line(newline=False)
+
+    assert len(output.lines) == 200
+    assert output.dropped_lines == 1801
+    assert output.head[0][0].text == "line 1"
+    assert output.head[-1][0].text == "line 100"
+    assert output.tail[0][0].text == "line 1902"
+    assert output.tail[-1][0].text == "last line"

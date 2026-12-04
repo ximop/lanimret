@@ -18,6 +18,8 @@ from lanimret.shell_session import CommandResult, ShellSession
 from lanimret.ui.cell_widget import CellWidget
 from lanimret.ui.sidebar import SidebarWidget
 
+MAX_PENDING_OUTPUT_CHUNKS = 16
+
 
 class LanimretWindow(Adw.ApplicationWindow):
     """Notebook-style Linux terminal window."""
@@ -32,7 +34,8 @@ class LanimretWindow(Adw.ApplicationWindow):
         self._running_cell_by_run_id: dict[str, CellWidget] = {}
 
         # Thread-safe output batching queue
-        self._output_lock = threading.Lock()
+        self._output_ready = threading.Condition()
+        self._closing = False
         self._pending_output: list[tuple[str, str]] = []
         self._flush_scheduled = False
 
@@ -347,17 +350,23 @@ class LanimretWindow(Adw.ApplicationWindow):
     # --- ShellSession callbacks (invoked on background reader thread) ---
 
     def _on_shell_output(self, run_id: str, chunk: str) -> None:
-        with self._output_lock:
+        with self._output_ready:
+            self._output_ready.wait_for(
+                lambda: self._closing or len(self._pending_output) < MAX_PENDING_OUTPUT_CHUNKS
+            )
+            if self._closing:
+                return
             self._pending_output.append((run_id, chunk))
             if not self._flush_scheduled:
                 self._flush_scheduled = True
                 GLib.idle_add(self._flush_pending_output)
 
     def _flush_pending_output(self) -> bool:
-        with self._output_lock:
+        with self._output_ready:
             batch = self._pending_output
             self._pending_output = []
             self._flush_scheduled = False
+            self._output_ready.notify_all()
 
         # Coalesce adjacent chunks for the same run_id
         merged: list[tuple[str, str]] = []
@@ -528,5 +537,8 @@ class LanimretWindow(Adw.ApplicationWindow):
         self._toast_overlay.add_toast(toast)
 
     def _on_close_request(self, _window: Gtk.Window) -> bool:
+        with self._output_ready:
+            self._closing = True
+            self._output_ready.notify_all()
         self._session.close()
         return False

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import deque
 from dataclasses import dataclass
 
 # Catppuccin-inspired / Adwaita-friendly 16-color ANSI palette (works well on dark backgrounds)
@@ -223,11 +224,17 @@ _OUTPUT_TOKEN_RE = re.compile(
 )
 
 
+RETAINED_EDGE_LINES = 100
+MAX_ROW_CHARS = 4096
+
+
 class TerminalOutput:
     """Collect a transcript and the mutable rows shown during a command."""
 
     def __init__(self) -> None:
-        self.lines: list[list[StyledSpan]] = []
+        self.head: list[list[StyledSpan]] = []
+        self.tail: deque[list[StyledSpan]] = deque(maxlen=RETAINED_EDGE_LINES)
+        self.total_lines = 0
         self.line: list[StyledSpan] = []
         self.progress: list[StyledSpan] = []
         self._style = AnsiStyle()
@@ -236,13 +243,33 @@ class TerminalOutput:
         self._carriage_return = False
         self._pending = ""
 
+    @property
+    def lines(self) -> list[list[StyledSpan]]:
+        return [*self.head, *self.tail]
+
+    @property
+    def dropped_lines(self) -> int:
+        return self.total_lines - len(self.head) - len(self.tail)
+
+    def commit_line(self, newline: bool = True) -> None:
+        if newline:
+            self.line.append(StyledSpan("\n", self._style))
+        if not self.line:
+            return
+        if len(self.head) < RETAINED_EDGE_LINES:
+            self.head.append(self.line)
+        else:
+            self.tail.append(self.line)
+        self.total_lines += 1
+        self.line = []
+
     def feed(self, chunk: str) -> None:
         text = self._pending + chunk
         offset = 0
         while match := _OUTPUT_TOKEN_RE.match(text, offset):
             self._apply_token(match.group(), match.group(1), match.group(3))
             offset = match.end()
-        self._pending = text[offset:]
+        self._pending = text[offset:] if len(text) - offset <= MAX_ROW_CHARS else ""
 
     def _apply_token(self, token: str, params: str | None, final: str | None) -> None:
         if token in ("\x1b7", "\x1b[s"):
@@ -267,8 +294,7 @@ class TerminalOutput:
             elif token == "\n":
                 self._carriage_return = False
                 if not self._drawing_progress:
-                    self.lines.append([*self.line, StyledSpan("\n", self._style)])
-                    self.line.clear()
+                    self.commit_line()
             elif final == "K" and (params == "2" or self._carriage_return):
                 row.clear()
                 self._carriage_return = False
@@ -276,4 +302,8 @@ class TerminalOutput:
                 if self._carriage_return:
                     row.clear()
                     self._carriage_return = False
-                row.append(StyledSpan(token, self._style))
+                remaining = MAX_ROW_CHARS - sum(len(span.text) for span in row)
+                if remaining > 0:
+                    if len(token) > remaining:
+                        token = token[:remaining - 1] + "…"
+                    row.append(StyledSpan(token, self._style))
