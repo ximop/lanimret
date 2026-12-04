@@ -74,3 +74,7 @@ python3 -m pytest -q
 
 - Distinguish password prompts from other prompts that disable terminal echo, such as APT's yes/no confirmation.
 - When a cell redirects output to a file (for example, `ls > prueba.txt`), show a clickable file icon and filename that open the file in its default application.
+
+## License
+
+Lanimret is licensed under the [European Union Public Licence, version 1.2](LICENSE).
