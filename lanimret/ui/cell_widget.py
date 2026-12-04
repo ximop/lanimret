@@ -57,6 +57,7 @@ class CellWidget(Gtk.Box):
         self._on_send_stdin = on_send_stdin
 
         self._last_cwd: str | None = None
+        self._run_command: str | None = None
         self._is_running = False
         self._output_collapsed = False
         self._raw_output_chunks: list[str] = []
@@ -157,7 +158,7 @@ class CellWidget(Gtk.Box):
             buf.set_text(initial_command)
 
         buf.connect("notify::cursor-position", self._on_cursor_moved)
-        buf.connect("changed", self._on_cursor_moved)
+        buf.connect("changed", self._on_command_changed)
 
         key_ctrl = Gtk.EventControllerKey()
         key_ctrl.connect("key-pressed", self._on_editor_key_pressed)
@@ -171,6 +172,12 @@ class CellWidget(Gtk.Box):
         self.append(self._editor)
 
     def _build_output(self) -> None:
+        self._edited_notice = Gtk.Label(xalign=0)
+        self._edited_notice.set_wrap(True)
+        self._edited_notice.add_css_class("cell-edited-notice")
+        self._edited_notice.set_visible(False)
+        self.append(self._edited_notice)
+
         self._output_container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         self._output_container.add_css_class("cell-output-frame")
         self._output_container.set_visible(False)
@@ -247,9 +254,11 @@ class CellWidget(Gtk.Box):
         cursor_pos = buf.get_property("cursor-position")
         return extract_command_at_cursor(text, int(cursor_pos))
 
-    def mark_running(self, cwd: str) -> None:
+    def mark_running(self, cwd: str, command: str) -> None:
         self._is_running = True
         self._last_cwd = cwd
+        self._run_command = command
+        self._update_edited_notice()
         self._raw_output_chunks.clear()
         self._ansi_style = AnsiStyle()
         self._displayed_lines = 0
@@ -302,6 +311,7 @@ class CellWidget(Gtk.Box):
 
     def mark_finished(self, exit_code: int, duration_s: float, current_cwd: str) -> None:
         self._is_running = False
+        self._update_edited_notice()
         self.remove_css_class("cell-running")
         self._run_btn.set_sensitive(True)
         self._stop_btn.set_visible(False)
@@ -458,6 +468,20 @@ class CellWidget(Gtk.Box):
 
     def _on_cursor_moved(self, *_args) -> None:
         self._schedule_cursor_command_update()
+
+    def _on_command_changed(self, _buffer: Gtk.TextBuffer) -> None:
+        self._update_edited_notice()
+        self._schedule_cursor_command_update()
+
+    def _update_edited_notice(self) -> None:
+        edited = self._run_command is not None and self.get_command() != self._run_command
+        if edited:
+            self._edited_notice.set_label(
+                "Command edited · running earlier version"
+                if self._is_running
+                else "Command edited · showing previous run"
+            )
+        self._edited_notice.set_visible(edited)
 
     def _schedule_cursor_command_update(self) -> None:
         if self._cursor_debounce_id is not None:

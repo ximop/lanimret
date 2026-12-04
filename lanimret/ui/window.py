@@ -249,7 +249,7 @@ class LanimretWindow(Adw.ApplicationWindow):
             self._show_toast("Another cell is currently running. Stop it or wait for it to finish.")
             return
 
-        cell.mark_running(self._session.cwd)
+        cell.mark_running(self._session.cwd, command)
         try:
             run_id = self._session.run_command(command)
         except Exception as exc:
