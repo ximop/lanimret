@@ -23,7 +23,10 @@ except (ValueError, ImportError):
 from lanimret.ansi import AnsiStyle, parse_ansi
 from lanimret.help_provider import extract_command_at_cursor
 
-MAX_VISIBLE_LINES = 400
+MAX_STREAMING_LINES = 400
+PREVIEW_THRESHOLD = 16
+PREVIEW_HEAD_LINES = 5
+PREVIEW_TAIL_LINES = 5
 
 
 class CellWidget(Gtk.Box):
@@ -61,6 +64,7 @@ class CellWidget(Gtk.Box):
         self._tag_cache: dict[AnsiStyle, Gtk.TextTag] = {}
         self._displayed_lines = 0
         self._truncated = False
+        self._show_full_output = False
         self._cursor_debounce_id: int | None = None
 
         self._build_header()
@@ -188,7 +192,7 @@ class CellWidget(Gtk.Box):
         self._truncation_btn.add_css_class("flat")
         self._truncation_btn.set_halign(Gtk.Align.START)
         self._truncation_btn.set_visible(False)
-        self._truncation_btn.connect("clicked", lambda _b: self._expand_full_output())
+        self._truncation_btn.connect("clicked", self._toggle_output_preview)
         self._output_container.append(self._truncation_btn)
 
         self.append(self._output_container)
@@ -250,12 +254,14 @@ class CellWidget(Gtk.Box):
         self._ansi_style = AnsiStyle()
         self._displayed_lines = 0
         self._truncated = False
+        self._show_full_output = False
         self._output_collapsed = False
 
         self._output_view.get_buffer().set_text("")
         self._truncation_btn.set_visible(False)
         self._output_container.set_visible(False)
         self._collapse_btn.set_visible(False)
+        self._collapse_btn.set_icon_name("pan-down-symbolic")
 
         self.add_css_class("cell-running")
         self._run_btn.set_sensitive(False)
@@ -284,9 +290,10 @@ class CellWidget(Gtk.Box):
             return
 
         new_lines = chunk.count("\n")
-        if self._displayed_lines + new_lines > MAX_VISIBLE_LINES:
+        if self._displayed_lines + new_lines > MAX_STREAMING_LINES:
             self._truncated = True
-            self._truncation_btn.set_label("Output truncated — click to show full output")
+            self._truncation_btn.set_label("Showing the start of the running output")
+            self._truncation_btn.set_sensitive(False)
             self._truncation_btn.set_visible(True)
             return
 
@@ -315,6 +322,7 @@ class CellWidget(Gtk.Box):
             self._status_badge.set_label(f"✗ {exit_code} • {dur_str}")
         self._status_badge.set_visible(True)
 
+        self._render_finished_output()
         self.update_cwd_drift(current_cwd)
 
     def update_cwd_drift(self, current_cwd: str) -> None:
@@ -365,25 +373,62 @@ class CellWidget(Gtk.Box):
         self._tag_cache[style] = tag
         return tag
 
-    def _append_styled_to_buffer(self, text: str) -> None:
+    def _insert_output_text(self, text: str, style: AnsiStyle) -> None:
+        if not text:
+            return
         buf = self._output_view.get_buffer()
+        end = buf.get_end_iter()
+        tag = self._get_or_create_tag(style)
+        if tag is not None:
+            buf.insert_with_tags(end, text, tag)
+        else:
+            buf.insert(end, text)
+
+    def _append_styled_to_buffer(self, text: str) -> None:
         spans, self._ansi_style = parse_ansi(text, self._ansi_style)
         for span in spans:
-            end_iter = buf.get_end_iter()
-            tag = self._get_or_create_tag(span.style)
-            if tag is not None:
-                buf.insert_with_tags(end_iter, span.text, tag)
-            else:
-                buf.insert(end_iter, span.text)
+            self._insert_output_text(span.text, span.style)
 
-    def _expand_full_output(self) -> None:
-        self._truncation_btn.set_visible(False)
-        self._truncated = False
-        self._ansi_style = AnsiStyle()
+    def _toggle_output_preview(self, _button: Gtk.Button) -> None:
+        self._show_full_output = not self._show_full_output
+        self._render_finished_output()
+
+    def _render_finished_output(self) -> None:
+        spans, _ = parse_ansi("".join(self._raw_output_chunks))
+        plain = "".join(span.text for span in spans)
+        lines = plain.removesuffix("\n").split("\n") if plain else []
+        line_count = len(lines)
+        has_preview = line_count > PREVIEW_THRESHOLD
+
+        self._truncation_btn.set_sensitive(True)
+        self._truncation_btn.set_visible(has_preview)
+        self._truncation_btn.set_label(
+            "Show preview" if self._show_full_output else f"Show all {line_count} lines"
+        )
+
         buf = self._output_view.get_buffer()
         buf.set_text("")
-        full_text = "".join(self._raw_output_chunks)
-        self._append_styled_to_buffer(full_text)
+        if not has_preview or self._show_full_output:
+            for span in spans:
+                self._insert_output_text(span.text, span.style)
+            return
+
+        # Use offsets in the parsed text so styles survive across omitted lines.
+        head_end = sum(len(line) + 1 for line in lines[:PREVIEW_HEAD_LINES])
+        tail_size = sum(len(line) + 1 for line in lines[-PREVIEW_TAIL_LINES:])
+        tail_start = len(plain.removesuffix("\n")) + 1 - tail_size
+        hidden_count = line_count - PREVIEW_HEAD_LINES - PREVIEW_TAIL_LINES
+
+        offset = 0
+        for span in spans:
+            end = offset + len(span.text)
+            if offset < head_end:
+                self._insert_output_text(span.text[:head_end - offset], span.style)
+            if offset < head_end <= end:
+                self._insert_output_text(f"… {hidden_count} lines hidden …\n", AnsiStyle())
+            if end > tail_start:
+                self._insert_output_text(span.text[max(0, tail_start - offset):], span.style)
+            offset = end
 
     def _trigger_run(self, advance: bool) -> None:
         if not self._is_running and self._on_run:
