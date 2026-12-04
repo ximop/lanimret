@@ -43,6 +43,7 @@ class CellWidget(Gtk.Box):
         on_navigate: Callable[[CellWidget, int], None] | None = None,
         on_cursor_command: Callable[[str | None], None] | None = None,
         on_send_stdin: Callable[[str], None] | None = None,
+        input_echo_enabled: Callable[[], bool] | None = None,
     ) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.add_css_class("cell-card")
@@ -55,6 +56,8 @@ class CellWidget(Gtk.Box):
         self._on_navigate = on_navigate
         self._on_cursor_command = on_cursor_command
         self._on_send_stdin = on_send_stdin
+        self._input_echo_enabled = input_echo_enabled
+        self._stdin_echo_timer: int | None = None
 
         self._last_cwd: str | None = None
         self._run_command: str | None = None
@@ -294,11 +297,16 @@ class CellWidget(Gtk.Box):
         self._status_badge.set_visible(True)
 
         self._update_cwd_badge(cwd, drifted=False)
+        if self._input_echo_enabled is not None:
+            self._set_stdin_visibility(False)
+            self._stdin_echo_timer = GLib.timeout_add(50, self._refresh_stdin_echo)
         self._stdin_bar.set_visible(True)
 
     def append_output(self, chunk: str) -> None:
         if not chunk:
             return
+        if self._is_running:
+            self._refresh_stdin_echo()
         self._raw_output_chunks.append(chunk)
         if not self._output_collapsed:
             self._output_container.set_visible(True)
@@ -327,6 +335,10 @@ class CellWidget(Gtk.Box):
         self._spinner.stop()
         self._spinner.set_visible(False)
         self._stdin_bar.set_visible(False)
+        if self._stdin_echo_timer is not None:
+            GLib.source_remove(self._stdin_echo_timer)
+            self._stdin_echo_timer = None
+        self._stdin_entry.set_text("")
 
         self._status_badge.remove_css_class("status-running")
         self._status_badge.remove_css_class("status-ok")
@@ -466,7 +478,35 @@ class CellWidget(Gtk.Box):
             "pan-end-symbolic" if self._output_collapsed else "pan-down-symbolic"
         )
 
+    def _set_stdin_visibility(self, visible: bool) -> None:
+        if visible and not self._stdin_entry.get_visibility():
+            # Never reveal or send a draft typed while terminal echo was off.
+            self._stdin_entry.set_text("")
+        self._stdin_entry.set_visibility(visible)
+        self._stdin_entry.set_input_purpose(
+            Gtk.InputPurpose.FREE_FORM if visible else Gtk.InputPurpose.PASSWORD
+        )
+        self._stdin_entry.set_placeholder_text(
+            "Send input line to running command (Enter)…" if visible
+            else "Hidden input (Enter to send)…"
+        )
+
+    def _refresh_stdin_echo(self) -> bool:
+        if self._input_echo_enabled is not None:
+            visible = self._input_echo_enabled()
+            if visible != self._stdin_entry.get_visibility():
+                self._set_stdin_visibility(visible)
+        return self._is_running
+
     def _on_stdin_submit(self, _widget: Gtk.Widget) -> None:
+        if not self._is_running:
+            return
+        had_hidden_input = (
+            not self._stdin_entry.get_visibility() and bool(self._stdin_entry.get_text())
+        )
+        self._refresh_stdin_echo()
+        if had_hidden_input and self._stdin_entry.get_visibility():
+            return
         text = self._stdin_entry.get_text()
         self._stdin_entry.set_text("")
         if self._on_send_stdin:

@@ -225,6 +225,16 @@ class ShellSession:
         os.write(self._master_fd, dispatch.encode("utf-8"))
         return run_id
 
+    def input_echo_enabled(self) -> bool:
+        """Return whether the PTY currently echoes input."""
+        fd = self._master_fd
+        if fd is None:
+            return False
+        try:
+            return bool(termios.tcgetattr(fd)[3] & termios.ECHO)
+        except (OSError, termios.error):
+            return False
+
     def send_input(self, data: str) -> None:
         """Send raw input (e.g., interactive stdin line) to the running PTY."""
         if self._master_fd is not None and not self._stop_event.is_set():

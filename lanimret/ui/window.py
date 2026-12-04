@@ -190,7 +190,8 @@ class LanimretWindow(Adw.ApplicationWindow):
             on_focus=self._on_cell_focus,
             on_navigate=self._on_cell_navigate,
             on_cursor_command=self._on_cursor_command,
-            on_send_stdin=self._session.send_input,
+            on_send_stdin=lambda text: self._session.send_input(text),
+            input_echo_enabled=lambda: self._session.input_echo_enabled(),
         )
         self._cells.append(cell)
         self._cells_box.append(cell)
@@ -402,6 +403,7 @@ class LanimretWindow(Adw.ApplicationWindow):
         path = gfile.get_path()
         if not path:
             return
+        # Recipes contain editor commands only. Keep stdin and output out of saved files.
         recipe_cells = [
             RecipeCell(command=c.get_command())
             for c in self._cells
