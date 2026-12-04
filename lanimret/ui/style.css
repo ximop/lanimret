@@ -54,8 +54,8 @@
 }
 
 .status-ok {
-    background-color: alpha(#33d17a, 0.18);
-    color: #2ec27e;
+    background-color: transparent;
+    color: @view_fg_color;
 }
 
 .status-err {
@@ -70,10 +70,11 @@
 
 .cell-editor {
     font-family: "JetBrains Mono", "Fira Code", "Ubuntu Mono", monospace;
-    font-size: 13px;
+    font-size: 14px;
     padding: 8px 10px;
     border-radius: 8px;
     background-color: alpha(@view_fg_color, 0.05);
+    color: @view_fg_color;
 }
 
 .cell-edited-notice {
@@ -93,6 +94,14 @@
     font-size: 12.5px;
     background-color: transparent;
     color: #e6e8ee;
+}
+
+.cell-output-toggle {
+    color: #e6e8ee;
+}
+
+.cell-output-toggle:hover {
+    background-color: alpha(#e6e8ee, 0.14);
 }
 
 .cell-stdin-bar {

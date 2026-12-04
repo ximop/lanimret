@@ -102,7 +102,7 @@ class CellWidget(Gtk.Box):
         header.append(spacer)
 
         self._run_btn = Gtk.Button.new_from_icon_name("media-playback-start-symbolic")
-        self._run_btn.add_css_class("flat")
+        self._run_btn.add_css_class("suggested-action")
         self._run_btn.set_tooltip_text("Run cell (Ctrl+Enter) • Run & Next (Shift+Enter)")
         self._run_btn.connect("clicked", lambda _b: self._trigger_run(advance=False))
         header.append(self._run_btn)
@@ -122,11 +122,18 @@ class CellWidget(Gtk.Box):
         self._collapse_btn.connect("clicked", self._on_toggle_collapse)
         header.append(self._collapse_btn)
 
-        self._delete_btn = Gtk.Button.new_from_icon_name("user-trash-symbolic")
-        self._delete_btn.add_css_class("flat")
-        self._delete_btn.set_tooltip_text("Delete cell")
-        self._delete_btn.connect("clicked", lambda _b: self._on_delete and self._on_delete(self))
-        header.append(self._delete_btn)
+        if self._on_delete is not None:
+            menu = Gtk.MenuButton(icon_name="view-more-symbolic")
+            menu.add_css_class("flat")
+            menu.set_tooltip_text("Cell actions")
+            popover = Gtk.Popover()
+            delete_btn = Gtk.Button(label="Delete cell")
+            delete_btn.add_css_class("flat")
+            delete_btn.add_css_class("destructive-action")
+            delete_btn.connect("clicked", self._on_delete_clicked, popover)
+            popover.set_child(delete_btn)
+            menu.set_popover(popover)
+            header.append(menu)
 
         self.append(header)
 
@@ -197,6 +204,7 @@ class CellWidget(Gtk.Box):
 
         self._truncation_btn = Gtk.Button(label="Show full output")
         self._truncation_btn.add_css_class("flat")
+        self._truncation_btn.add_css_class("cell-output-toggle")
         self._truncation_btn.set_halign(Gtk.Align.START)
         self._truncation_btn.set_visible(False)
         self._truncation_btn.connect("clicked", self._toggle_output_preview)
@@ -282,6 +290,7 @@ class CellWidget(Gtk.Box):
         self._status_badge.remove_css_class("status-err")
         self._status_badge.add_css_class("status-running")
         self._status_badge.set_label("running")
+        self._status_badge.set_tooltip_text(None)
         self._status_badge.set_visible(True)
 
         self._update_cwd_badge(cwd, drifted=False)
@@ -326,10 +335,11 @@ class CellWidget(Gtk.Box):
         dur_str = f"{duration_s:.2f}s" if duration_s >= 0.01 else f"{duration_s * 1000:.0f}ms"
         if exit_code == 0:
             self._status_badge.add_css_class("status-ok")
-            self._status_badge.set_label(f"✓ 0 • {dur_str}")
+            self._status_badge.set_label("✓")
         else:
             self._status_badge.add_css_class("status-err")
-            self._status_badge.set_label(f"✗ {exit_code} • {dur_str}")
+            self._status_badge.set_label(f"Exited {exit_code}")
+        self._status_badge.set_tooltip_text(f"Exit code {exit_code} · {dur_str}")
         self._status_badge.set_visible(True)
 
         self._render_finished_output()
@@ -443,6 +453,11 @@ class CellWidget(Gtk.Box):
     def _trigger_run(self, advance: bool) -> None:
         if not self._is_running and self._on_run:
             self._on_run(self, advance)
+
+    def _on_delete_clicked(self, _button: Gtk.Button, popover: Gtk.Popover) -> None:
+        popover.popdown()
+        if self._on_delete is not None:
+            self._on_delete(self)
 
     def _on_toggle_collapse(self, _btn: Gtk.Button) -> None:
         self._output_collapsed = not self._output_collapsed
