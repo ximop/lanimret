@@ -496,6 +496,9 @@ class CellWidget(Gtk.Box):
             visible = self._input_echo_enabled()
             if visible != self._stdin_entry.get_visibility():
                 self._set_stdin_visibility(visible)
+            status = "running" if visible else "Waiting for input"
+            if self._status_badge.get_label() != status:
+                self._status_badge.set_label(status)
         return self._is_running
 
     def _on_stdin_submit(self, _widget: Gtk.Widget) -> None:
