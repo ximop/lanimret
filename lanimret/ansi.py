@@ -211,3 +211,69 @@ def strip_ansi(text: str) -> str:
     """Return plain text with all ANSI escape sequences removed."""
     spans, _ = parse_ansi(text)
     return "".join(span.text for span in spans)
+
+
+# Tokenize complete controls separately from printable runs. A trailing partial
+# escape is held until the next PTY chunk.
+_OUTPUT_TOKEN_RE = re.compile(
+    r"\x1b\[([0-?]*)([ -/]*)([@-~])"
+    r"|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"
+    r"|\x1b(?![\[\]])[ -/]*[0-~]"
+    r"|[\r\n]|[^\x1b\r\n]+"
+)
+
+
+class TerminalOutput:
+    """Collect a transcript and the mutable rows shown during a command."""
+
+    def __init__(self) -> None:
+        self.lines: list[list[StyledSpan]] = []
+        self.line: list[StyledSpan] = []
+        self.progress: list[StyledSpan] = []
+        self._style = AnsiStyle()
+        self._saved_style: AnsiStyle | None = None
+        self._drawing_progress = False
+        self._carriage_return = False
+        self._pending = ""
+
+    def feed(self, chunk: str) -> None:
+        text = self._pending + chunk
+        offset = 0
+        while match := _OUTPUT_TOKEN_RE.match(text, offset):
+            self._apply_token(match.group(), match.group(1), match.group(3))
+            offset = match.end()
+        self._pending = text[offset:]
+
+    def _apply_token(self, token: str, params: str | None, final: str | None) -> None:
+        if token in ("\x1b7", "\x1b[s"):
+            self._saved_style = self._style
+        elif token in ("\x1b8", "\x1b[u"):
+            if self._saved_style is not None:
+                self._style = self._saved_style
+            self._saved_style = None
+            self._drawing_progress = False
+        elif final in ("H", "f") and self._saved_style is not None:
+            # APT saves the log cursor, draws a status row, then restores it.
+            self._drawing_progress = True
+            self.progress.clear()
+        elif final == "m":
+            self._style = _apply_sgr(self._style, params or "")
+        elif final == "J" and params in ("", "0"):
+            self.progress.clear()
+        else:
+            row = self.progress if self._drawing_progress else self.line
+            if token == "\r":
+                self._carriage_return = True
+            elif token == "\n":
+                self._carriage_return = False
+                if not self._drawing_progress:
+                    self.lines.append([*self.line, StyledSpan("\n", self._style)])
+                    self.line.clear()
+            elif final == "K" and (params == "2" or self._carriage_return):
+                row.clear()
+                self._carriage_return = False
+            elif not token.startswith("\x1b"):
+                if self._carriage_return:
+                    row.clear()
+                    self._carriage_return = False
+                row.append(StyledSpan(token, self._style))

@@ -34,7 +34,7 @@ Lanimret runs out of the box with standard `GTK4` and `Libadwaita` PyGObject bin
 sudo apt install gir1.2-gtksource-5 tealdeer
 ```
 
-*(Future full-screen TUI alternate-screen embedding will also use `gir1.2-vte-3.91`.)*
+For pagers and full-screen commands such as `watch ls`, install `gir1.2-vte-3.91` and choose **Run interactively** from the cell menu. This opens a terminal window in the notebook's current directory with a separate Bash process.
 
 ## Keyboard Shortcuts
 
@@ -53,3 +53,8 @@ sudo apt install gir1.2-gtksource-5 tealdeer
 ```bash
 pytest -v
 ```
+
+## TODO
+
+- Distinguish password prompts from other prompts that disable terminal echo, such as APT's yes/no confirmation.
+- When a cell redirects output to a file (for example, `ls > prueba.txt`), show a clickable file icon and filename that open the file in its default application.

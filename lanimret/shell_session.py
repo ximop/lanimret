@@ -34,6 +34,8 @@ fi
 shopt -s expand_aliases 2>/dev/null || true
 export TERM="xterm-256color"
 export COLORTERM="truecolor"
+# The notebook scrolls and previews APT output itself.
+export APT_PAGER=cat
 export PS1=""
 export PS2=""
 export PS3=""
@@ -246,6 +248,21 @@ class ShellSession:
             try:
                 os.write(self._master_fd, b"\x03")
             except OSError:
+                pass
+
+    def kill_foreground(self, run_id: str) -> None:
+        """Force-stop this run's foreground process group without killing Bash."""
+        with self._lock:
+            fd = self._master_fd
+            if fd is None or self._active_run_id != run_id or self._stop_event.is_set():
+                return
+            group = os.tcgetpgrp(fd)
+            if group <= 0 or group == self._child_pid:
+                raise RuntimeError("No separate foreground process to kill.")
+            try:
+                os.killpg(group, signal.SIGKILL)
+            except ProcessLookupError:
+                # The command exited before the signal could be delivered.
                 pass
 
     def resize(self, rows: int, cols: int) -> None:

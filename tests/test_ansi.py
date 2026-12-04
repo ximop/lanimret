@@ -1,6 +1,6 @@
 """Tests for ANSI escape sequence parsing."""
 
-from lanimret.ansi import AnsiStyle, parse_ansi, strip_ansi, xterm_256_to_hex
+from lanimret.ansi import AnsiStyle, TerminalOutput, parse_ansi, strip_ansi, xterm_256_to_hex
 
 
 def test_plain_text():
@@ -36,3 +36,30 @@ def test_carriage_return_progress_collapse():
 
 def test_strip_non_sgr_sequences():
     assert strip_ansi("\x1b]0;Window Title\x07\x1b[2Khello") == "hello"
+
+
+def test_apt_progress_redraw_keeps_package_log():
+    output = TerminalOutput()
+    output.feed("Unpacking package\r\n\x1b7\x1b[30;")
+    output.feed("0f\x1b[42mProgress: [ 20%]\x1b8")
+    assert output.progress[0].text == "Progress: [ 20%]"
+    assert output.progress[0].style.bg == "#33d17a"
+
+    output.feed("Setting up package\r\n\x1b7\x1b[30;0fProgress: [ 90%]\x1b8")
+    assert output.progress[0].text == "Progress: [ 90%]"
+    output.feed("\x1b[JDone\r\n")
+    assert not output.progress
+    assert ["".join(span.text for span in row) for row in output.lines] == [
+        "Unpacking package\n", "Setting up package\n", "Done\n"
+    ]
+
+
+def test_streaming_carriage_return_replaces_current_line():
+    output = TerminalOutput()
+    output.feed("loading 10%\r")
+    assert output.line[0].text == "loading 10%"
+    output.feed("\x1b[")
+    output.feed("Kloading 50%\r")
+    output.feed("\ndone")
+    assert "".join(span.text for span in output.lines[0]) == "loading 50%\n"
+    assert output.line[0].text == "done"

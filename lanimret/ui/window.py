@@ -186,12 +186,14 @@ class LanimretWindow(Adw.ApplicationWindow):
             initial_command=initial_command,
             on_run=self._on_cell_run,
             on_interrupt=self._on_cell_interrupt,
+            on_kill=self._on_cell_kill,
             on_delete=self._on_cell_delete,
             on_focus=self._on_cell_focus,
             on_navigate=self._on_cell_navigate,
             on_cursor_command=self._on_cursor_command,
             on_send_stdin=lambda text: self._session.send_input(text),
             input_echo_enabled=lambda: self._session.input_echo_enabled(),
+            on_run_interactively=self._on_cell_run_interactively,
         )
         self._cells.append(cell)
         self._cells_box.append(cell)
@@ -267,8 +269,63 @@ class LanimretWindow(Adw.ApplicationWindow):
             else:
                 self._cells[idx + 1].focus_editor()
 
+    def _on_cell_run_interactively(self, cell: CellWidget) -> None:
+        command = cell.get_command()
+        if not command.strip():
+            return
+
+        try:
+            gi.require_version("Vte", "3.91")
+            from gi.repository import Vte
+        except (ValueError, ImportError):
+            self._show_toast("Interactive runs require GTK4 VTE (gir1.2-vte-3.91).")
+            return
+
+        terminal = Vte.Terminal()
+        scroller = Gtk.ScrolledWindow(child=terminal)
+        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        window = Gtk.Window(
+            title="Interactive terminal",
+            transient_for=self,
+            destroy_with_parent=True,
+            default_width=900,
+            default_height=550,
+            child=scroller,
+        )
+        cancellable = Gio.Cancellable()
+        window.connect("close-request", lambda _window: cancellable.cancel() or False)
+
+        def spawned(_terminal, _pid, error, _data):
+            if error is not None and not cancellable.is_cancelled():
+                window.destroy()
+                self._show_toast(f"Could not start interactive command: {error.message}")
+
+        def finished(widget, status):
+            exit_code = os.waitstatus_to_exitcode(status)
+            root = widget.get_root()
+            if isinstance(root, Gtk.Window):
+                root.set_title(f"Interactive terminal · Exited {exit_code}")
+            widget.set_input_enabled(False)
+
+        terminal.connect("child-exited", finished)
+        window.present()
+        terminal.grab_focus()
+        terminal.spawn_async(
+            Vte.PtyFlags.DEFAULT, self._session.cwd, ["bash", "-c", command], None,
+            GLib.SpawnFlags.SEARCH_PATH, None, None, -1, cancellable, spawned, None,
+        )
+
     def _on_cell_interrupt(self, _cell: CellWidget) -> None:
         self._session.interrupt()
+
+    def _on_cell_kill(self, cell: CellWidget) -> None:
+        for run_id, running_cell in self._running_cell_by_run_id.items():
+            if running_cell is cell:
+                try:
+                    self._session.kill_foreground(run_id)
+                except (OSError, RuntimeError) as exc:
+                    self._show_toast(f"Could not kill command: {exc}")
+                return
 
     def _on_cursor_command(self, cmd: str | None) -> None:
         self._sidebar.show_help_for_command(cmd)
@@ -349,7 +406,7 @@ class LanimretWindow(Adw.ApplicationWindow):
         if entered:
             self._banner_mode = "alt_screen"
             self._banner.set_title(
-                "Full-screen TUI app detected (alternate screen). Embedded VTE support requires gir1.2-vte-3.91."
+                "Full-screen command detected. Stop it and choose Run interactively from the cell menu."
             )
             self._banner.set_button_label("Interrupt (Ctrl+C)")
             self._banner.set_revealed(True)

@@ -20,7 +20,7 @@ except (ValueError, ImportError):
     GtkSource = None
     HAS_GTKSOURCE = False
 
-from lanimret.ansi import AnsiStyle, parse_ansi
+from lanimret.ansi import AnsiStyle, TerminalOutput
 from lanimret.help_provider import extract_command_at_cursor
 
 MAX_STREAMING_LINES = 400
@@ -44,13 +44,17 @@ class CellWidget(Gtk.Box):
         on_cursor_command: Callable[[str | None], None] | None = None,
         on_send_stdin: Callable[[str], None] | None = None,
         input_echo_enabled: Callable[[], bool] | None = None,
+        on_run_interactively: Callable[[CellWidget], None] | None = None,
+        on_kill: Callable[[CellWidget], None] | None = None,
     ) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.add_css_class("cell-card")
 
         self._cell_index = cell_index
         self._on_run = on_run
+        self._on_run_interactively = on_run_interactively
         self._on_interrupt = on_interrupt
+        self._on_kill = on_kill
         self._on_delete = on_delete
         self._on_focus = on_focus
         self._on_navigate = on_navigate
@@ -64,11 +68,11 @@ class CellWidget(Gtk.Box):
         self._run_command: str | None = None
         self._is_running = False
         self._output_collapsed = False
-        self._raw_output_chunks: list[str] = []
-        self._ansi_style = AnsiStyle()
+        self._output = TerminalOutput()
+        self._received_output = False
+        self._transient_offset = 0
         self._tag_cache: dict[AnsiStyle, Gtk.TextTag] = {}
         self._displayed_lines = 0
-        self._truncated = False
         self._show_full_output = False
         self._cursor_debounce_id: int | None = None
 
@@ -119,6 +123,14 @@ class CellWidget(Gtk.Box):
         self._stop_btn.connect("clicked", lambda _b: self._on_interrupt and self._on_interrupt(self))
         header.append(self._stop_btn)
 
+        self._kill_btn = Gtk.Button(label="Kill")
+        self._kill_btn.add_css_class("flat")
+        self._kill_btn.add_css_class("destructive-action")
+        self._kill_btn.set_tooltip_text("Force-stop the foreground command")
+        self._kill_btn.set_visible(False)
+        self._kill_btn.connect("clicked", lambda _b: self._on_kill and self._on_kill(self))
+        header.append(self._kill_btn)
+
         self._collapse_btn = Gtk.Button.new_from_icon_name("pan-down-symbolic")
         self._collapse_btn.add_css_class("flat")
         self._collapse_btn.set_tooltip_text("Collapse / expand output")
@@ -126,16 +138,26 @@ class CellWidget(Gtk.Box):
         self._collapse_btn.connect("clicked", self._on_toggle_collapse)
         header.append(self._collapse_btn)
 
-        if self._on_delete is not None:
+        if self._on_run_interactively is not None or self._on_delete is not None:
             menu = Gtk.MenuButton(icon_name="view-more-symbolic")
             menu.add_css_class("flat")
             menu.set_tooltip_text("Cell actions")
             popover = Gtk.Popover()
-            delete_btn = Gtk.Button(label="Delete cell")
-            delete_btn.add_css_class("flat")
-            delete_btn.add_css_class("destructive-action")
-            delete_btn.connect("clicked", self._on_delete_clicked, popover)
-            popover.set_child(delete_btn)
+            actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            if self._on_run_interactively is not None:
+                interactive_btn = Gtk.Button(label="Run interactively")
+                interactive_btn.add_css_class("flat")
+                interactive_btn.connect(
+                    "clicked", self._on_cell_action, popover, self._on_run_interactively
+                )
+                actions.append(interactive_btn)
+            if self._on_delete is not None:
+                delete_btn = Gtk.Button(label="Delete cell")
+                delete_btn.add_css_class("flat")
+                delete_btn.add_css_class("destructive-action")
+                delete_btn.connect("clicked", self._on_cell_action, popover, self._on_delete)
+                actions.append(delete_btn)
+            popover.set_child(actions)
             menu.set_popover(popover)
             header.append(menu)
 
@@ -272,10 +294,10 @@ class CellWidget(Gtk.Box):
         self._last_cwd = cwd
         self._run_command = command
         self._update_edited_notice()
-        self._raw_output_chunks.clear()
-        self._ansi_style = AnsiStyle()
+        self._output = TerminalOutput()
+        self._received_output = False
+        self._transient_offset = 0
         self._displayed_lines = 0
-        self._truncated = False
         self._show_full_output = False
         self._output_collapsed = False
 
@@ -288,6 +310,7 @@ class CellWidget(Gtk.Box):
         self.add_css_class("cell-running")
         self._run_btn.set_sensitive(False)
         self._stop_btn.set_visible(True)
+        self._kill_btn.set_visible(self._on_kill is not None)
         self._spinner.set_visible(True)
         self._spinner.start()
 
@@ -307,26 +330,37 @@ class CellWidget(Gtk.Box):
     def append_output(self, chunk: str) -> None:
         if not chunk:
             return
-        self._raw_output_chunks.append(chunk)
+        self._received_output = True
+        self._output.feed(chunk)
         if self._is_running:
             self._refresh_stdin_echo()
         if not self._output_collapsed:
             self._output_container.set_visible(True)
         self._collapse_btn.set_visible(True)
 
-        if self._truncated:
-            return
+        buf = self._output_view.get_buffer()
+        buf.delete(buf.get_iter_at_offset(self._transient_offset), buf.get_end_iter())
+        visible_lines = min(len(self._output.lines), MAX_STREAMING_LINES)
+        for row in self._output.lines[self._displayed_lines:visible_lines]:
+            for span in row:
+                self._insert_output_text(span.text, span.style)
+        self._displayed_lines = visible_lines
+        self._transient_offset = buf.get_char_count()
 
-        new_lines = chunk.count("\n")
-        if self._displayed_lines + new_lines > MAX_STREAMING_LINES:
-            self._truncated = True
+        capped = len(self._output.lines) > MAX_STREAMING_LINES
+        if not capped:
+            for span in self._output.line:
+                self._insert_output_text(span.text, span.style)
+        if self._output.progress:
+            if capped or self._output.line:
+                self._insert_output_text("\n", AnsiStyle())
+            for span in self._output.progress:
+                self._insert_output_text(span.text, span.style)
+
+        if capped:
             self._truncation_btn.set_label("Showing the start of the running output")
             self._truncation_btn.set_sensitive(False)
             self._truncation_btn.set_visible(True)
-            return
-
-        self._displayed_lines += new_lines
-        self._append_styled_to_buffer(chunk)
 
     def mark_finished(self, exit_code: int, duration_s: float, current_cwd: str) -> None:
         self._is_running = False
@@ -334,6 +368,7 @@ class CellWidget(Gtk.Box):
         self.remove_css_class("cell-running")
         self._run_btn.set_sensitive(True)
         self._stop_btn.set_visible(False)
+        self._kill_btn.set_visible(False)
         self._spinner.stop()
         self._spinner.set_visible(False)
         self._stdin_bar.set_visible(False)
@@ -418,19 +453,14 @@ class CellWidget(Gtk.Box):
         else:
             buf.insert(end, text)
 
-    def _append_styled_to_buffer(self, text: str) -> None:
-        spans, self._ansi_style = parse_ansi(text, self._ansi_style)
-        for span in spans:
-            self._insert_output_text(span.text, span.style)
-
     def _toggle_output_preview(self, _button: Gtk.Button) -> None:
         self._show_full_output = not self._show_full_output
         self._render_finished_output()
 
     def _render_finished_output(self) -> None:
-        spans, _ = parse_ansi("".join(self._raw_output_chunks))
-        plain = "".join(span.text for span in spans)
-        lines = plain.removesuffix("\n").split("\n") if plain else []
+        lines = self._output.lines
+        if self._output.line:
+            lines = [*lines, self._output.line]
         line_count = len(lines)
         has_preview = line_count > PREVIEW_THRESHOLD
 
@@ -440,38 +470,28 @@ class CellWidget(Gtk.Box):
             "Show preview" if self._show_full_output else f"Show all {line_count} lines"
         )
 
-        buf = self._output_view.get_buffer()
-        buf.set_text("")
-        if not has_preview or self._show_full_output:
-            for span in spans:
+        self._output_view.get_buffer().set_text("")
+        if has_preview and not self._show_full_output:
+            hidden_count = line_count - PREVIEW_HEAD_LINES - PREVIEW_TAIL_LINES
+            for row in lines[:PREVIEW_HEAD_LINES]:
+                for span in row:
+                    self._insert_output_text(span.text, span.style)
+            self._insert_output_text(f"… {hidden_count} lines hidden …\n", AnsiStyle())
+            lines = lines[-PREVIEW_TAIL_LINES:]
+
+        for row in lines:
+            for span in row:
                 self._insert_output_text(span.text, span.style)
-            return
-
-        # Use offsets in the parsed text so styles survive across omitted lines.
-        head_end = sum(len(line) + 1 for line in lines[:PREVIEW_HEAD_LINES])
-        tail_size = sum(len(line) + 1 for line in lines[-PREVIEW_TAIL_LINES:])
-        tail_start = len(plain.removesuffix("\n")) + 1 - tail_size
-        hidden_count = line_count - PREVIEW_HEAD_LINES - PREVIEW_TAIL_LINES
-
-        offset = 0
-        for span in spans:
-            end = offset + len(span.text)
-            if offset < head_end:
-                self._insert_output_text(span.text[:head_end - offset], span.style)
-            if offset < head_end <= end:
-                self._insert_output_text(f"… {hidden_count} lines hidden …\n", AnsiStyle())
-            if end > tail_start:
-                self._insert_output_text(span.text[max(0, tail_start - offset):], span.style)
-            offset = end
 
     def _trigger_run(self, advance: bool) -> None:
         if not self._is_running and self._on_run:
             self._on_run(self, advance)
 
-    def _on_delete_clicked(self, _button: Gtk.Button, popover: Gtk.Popover) -> None:
+    def _on_cell_action(
+        self, _button: Gtk.Button, popover: Gtk.Popover, action: Callable[[CellWidget], None]
+    ) -> None:
         popover.popdown()
-        if self._on_delete is not None:
-            self._on_delete(self)
+        action(self)
 
     def _on_toggle_collapse(self, _btn: Gtk.Button) -> None:
         self._output_collapsed = not self._output_collapsed
@@ -504,7 +524,7 @@ class CellWidget(Gtk.Box):
             if visible:
                 self._focused_hidden_input = False
             elif (
-                self._raw_output_chunks
+                self._received_output
                 and not self._focused_hidden_input
                 and self._editor.has_focus()
             ):
