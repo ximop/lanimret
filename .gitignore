@@ -1,0 +1,13 @@
+# Python bytecode and test caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Virtual environments
+/.venv/
+/venv/
+
+# Packaging output
+*.egg-info/
+/build/
+/dist/

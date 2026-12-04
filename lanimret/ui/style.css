@@ -1,0 +1,118 @@
+/* Lanimret GTK4 / Libadwaita notebook terminal styling */
+
+.notebook-container {
+    padding: 16px;
+}
+
+.cell-card {
+    background-color: @card_bg_color;
+    border-radius: 12px;
+    border: 1px solid alpha(@borders, 0.7);
+    padding: 10px 12px;
+    transition: border-color 150ms ease;
+}
+
+.cell-card.cell-focused {
+    border-color: alpha(@accent_bg_color, 0.85);
+}
+
+.cell-card.cell-running {
+    border-color: @accent_bg_color;
+}
+
+.cell-header {
+    margin-bottom: 6px;
+}
+
+.cell-index {
+    font-family: monospace;
+    font-weight: 700;
+    font-size: 0.9em;
+    opacity: 0.7;
+}
+
+.cell-cwd-badge {
+    font-family: monospace;
+    font-size: 0.8em;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background-color: alpha(@view_fg_color, 0.08);
+    opacity: 0.85;
+}
+
+.cell-cwd-badge.cwd-drifted {
+    background-color: alpha(#f6d32d, 0.2);
+    color: #e5a50a;
+}
+
+.status-badge {
+    font-family: monospace;
+    font-size: 0.8em;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+}
+
+.status-ok {
+    background-color: alpha(#33d17a, 0.18);
+    color: #2ec27e;
+}
+
+.status-err {
+    background-color: alpha(#e01b24, 0.18);
+    color: #ed333b;
+}
+
+.status-running {
+    background-color: alpha(@accent_bg_color, 0.2);
+    color: @accent_color;
+}
+
+.cell-editor {
+    font-family: "JetBrains Mono", "Fira Code", "Ubuntu Mono", monospace;
+    font-size: 13px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background-color: alpha(@view_fg_color, 0.05);
+}
+
+.cell-output-frame {
+    margin-top: 8px;
+    border-radius: 8px;
+    background-color: #1c1e24;
+    padding: 8px 10px;
+}
+
+.cell-output {
+    font-family: "JetBrains Mono", "Fira Code", "Ubuntu Mono", monospace;
+    font-size: 12.5px;
+    background-color: transparent;
+    color: #e6e8ee;
+}
+
+.cell-stdin-bar {
+    margin-top: 6px;
+}
+
+.sidebar-root {
+    background-color: @sidebar_bg_color;
+    padding: 10px;
+}
+
+.sidebar-help-view {
+    font-family: "JetBrains Mono", "Fira Code", "Ubuntu Mono", monospace;
+    font-size: 12px;
+    padding: 8px;
+    background-color: transparent;
+}
+
+.file-row {
+    padding: 4px 8px;
+    border-radius: 6px;
+}
+
+.file-size {
+    font-family: monospace;
+    font-size: 0.8em;
+    opacity: 0.6;
+}
