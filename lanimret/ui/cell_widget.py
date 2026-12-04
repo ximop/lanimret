@@ -58,6 +58,7 @@ class CellWidget(Gtk.Box):
         self._on_send_stdin = on_send_stdin
         self._input_echo_enabled = input_echo_enabled
         self._stdin_echo_timer: int | None = None
+        self._focused_hidden_input = False
 
         self._last_cwd: str | None = None
         self._run_command: str | None = None
@@ -267,6 +268,7 @@ class CellWidget(Gtk.Box):
 
     def mark_running(self, cwd: str, command: str) -> None:
         self._is_running = True
+        self._focused_hidden_input = False
         self._last_cwd = cwd
         self._run_command = command
         self._update_edited_notice()
@@ -305,9 +307,9 @@ class CellWidget(Gtk.Box):
     def append_output(self, chunk: str) -> None:
         if not chunk:
             return
+        self._raw_output_chunks.append(chunk)
         if self._is_running:
             self._refresh_stdin_echo()
-        self._raw_output_chunks.append(chunk)
         if not self._output_collapsed:
             self._output_container.set_visible(True)
         self._collapse_btn.set_visible(True)
@@ -499,6 +501,14 @@ class CellWidget(Gtk.Box):
             status = "running" if visible else "Waiting for input"
             if self._status_badge.get_label() != status:
                 self._status_badge.set_label(status)
+            if visible:
+                self._focused_hidden_input = False
+            elif (
+                self._raw_output_chunks
+                and not self._focused_hidden_input
+                and self._editor.has_focus()
+            ):
+                self._focused_hidden_input = self._stdin_entry.grab_focus()
         return self._is_running
 
     def _on_stdin_submit(self, _widget: Gtk.Widget) -> None:
