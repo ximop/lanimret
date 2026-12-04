@@ -331,11 +331,6 @@ class CellWidget(Gtk.Box):
             return
         self._received_output = True
         self._output.feed(chunk)
-        if self._is_running:
-            self._refresh_stdin_echo()
-        if not self._output_collapsed:
-            self._output_container.set_visible(True)
-        self._collapse_btn.set_visible(True)
 
         buf = self._output_view.get_buffer()
         buf.delete(buf.get_iter_at_offset(self._transient_offset), buf.get_end_iter())
@@ -359,6 +354,13 @@ class CellWidget(Gtk.Box):
                 self._insert_output_text("\n", AnsiStyle())
             for span in self._output.progress:
                 self._insert_output_text(span.text, span.style)
+
+        # Lay out the prompt before transferring focus to the input field.
+        if not self._output_collapsed:
+            self._output_container.set_visible(True)
+        self._collapse_btn.set_visible(True)
+        if self._is_running:
+            self._refresh_stdin_echo()
 
     def mark_finished(self, exit_code: int, duration_s: float, current_cwd: str) -> None:
         self._is_running = False

@@ -1,57 +1,73 @@
 # Lanimret
 
-A native Linux notebook-style terminal built with **Python + GTK4 / Libadwaita**.
+Lanimret is a notebook-style terminal for Linux. Write a Bash command or pipeline in an editable cell, see its output underneath, and rerun it in place as you work. Cells share a persistent Bash session, so directory changes and shell variables carry forward.
 
-Instead of a scrolling wall of mixed commands and failed attempts, each command lives in an editable cell with a replaceable ANSI-colored output box underneath—backed by a persistent Bash PTY session.
+Built with Python, GTK4, and Libadwaita. This is an early preview for testers.
 
-## Features (MVP)
+![A multiline Bash pipeline with a compact output preview and the Files sidebar](screenshots/notebook-output-preview.png)
 
-- **Notebook Cells**: Edit multi-line commands and pipelines (`cat | grep | sed | sort | uniq -c`) and re-run them in place without cluttering scrollback or history.
-- **Persistent Bash PTY**: Real pseudo-terminal with OSC 133 command boundary tracking—`cd`, `export`, shell variables, aliases, ANSI colors, and `Ctrl+C` interrupts all work naturally.
-- **Contextual Sidebar**:
-  - **Files**: Live view of the current `pwd`. Click any file to insert its escaped name at the cursor; double-click a folder to `cd` into it.
-  - **Help**: Automatic offline command documentation (`tldr` / `man` / bash `help` / `--help`) for whichever pipeline stage your cursor is currently on.
-- **Plain Markdown Recipes**: Save clean sessions as `.md` files with fenced ```` ```bash ```` blocks and reopen them anytime.
-- **Working-Directory Drift Indicator**: Older cells show a subtle badge if the shell's `pwd` has changed since they last ran.
+## Quick start
 
-## Running
+On Ubuntu or Debian with a graphical desktop, install the system dependencies:
 
 ```bash
-python3 -m lanimret
+sudo apt install python3 python3-gi gir1.2-gtk-4.0 gir1.2-adw-1
 ```
 
-You can also pass a starting directory:
+From the repository directory, launch Lanimret with the system Python (3.10 or later):
 
 ```bash
-python3 -m lanimret /path/to/dir
+/usr/bin/python3 -m lanimret
 ```
 
-### Optional Enhancements (Ubuntu / Debian)
+Pass a directory to start the shell there, for example `/usr/bin/python3 -m lanimret ~/Downloads`.
 
-Lanimret runs out of the box with standard `GTK4` and `Libadwaita` PyGObject bindings. For bash syntax highlighting in cell editors and concise `tldr` command examples in the Help sidebar:
+## Try it
 
-```bash
-sudo apt install gir1.2-gtksource-5 tealdeer
-```
+1. Put `seq 1 40 | sort -n` in the first cell and press **Ctrl+Enter**. The preview shows the beginning and end of the output. Use **Show all 40 lines** to expand it.
+2. Change `sort -n` to `sort -nr`. The cell marks the output as coming from the previous run. Press **Shift+Enter** to rerun the command and move to the next cell.
+3. Open **Files** to insert a filename or double-click a folder to change directory. Open **Help** to see local documentation for the command under the cursor.
+4. Save your commands as a Markdown recipe with **Ctrl+S** and reopen it with **Ctrl+O**. Recipes contain the commands and working directory. Terminal output and replies typed into command prompts stay out of the file.
 
-For pagers and full-screen commands such as `watch ls`, install `gir1.2-vte-3.91` and choose **Run interactively** from the cell menu. This opens a terminal window in the notebook's current directory with a separate Bash process.
+## Output and interactive commands
 
-## Keyboard Shortcuts
+- Long results retain the first 100 and last 100 lines. The cell reports how many lines were discarded.
+- Common progress bars redraw in place. If a command hangs, use **Interrupt** or **Kill** for a separate foreground process that ignores Ctrl+C.
+- The notebook marks a cell when the current shell directory differs from where that cell last ran.
+- For pagers and full-screen commands such as `less README.md` and `watch ls`, install `gir1.2-vte-3.91` and choose **Run interactively** from the cell’s three-dot menu. This opens a separate Bash process in the notebook’s current directory.
+
+![The cell menu showing Run interactively for an htop command](screenshots/run-interactively-menu.png)
+
+Optional packages on Ubuntu and Debian:
+
+| Package | Enables |
+|---|---|
+| `gir1.2-gtksource-5` | Bash syntax highlighting in command cells |
+| `tealdeer` | Concise command examples in the Help sidebar |
+| `gir1.2-vte-3.91` | Interactive terminal windows |
+
+## Keyboard shortcuts
 
 | Shortcut | Action |
 |---|---|
-| `Ctrl+Enter` | Run / re-run current cell in place |
-| `Shift+Enter` | Run current cell and move to (or create) next cell |
-| `Alt+Up` / `Alt+Down` | Jump to previous / next cell |
-| `Ctrl+N` | Add a new cell |
-| `Ctrl+S` | Save session as Markdown recipe (`.md`) |
-| `Ctrl+O` | Open Markdown recipe (`.md`) |
-| `Ctrl+Shift+H` | Toggle Files & Help sidebar |
+| `Ctrl+Enter` | Run or rerun the current cell |
+| `Shift+Enter` | Run and move to the next cell, creating one if needed |
+| `Alt+Up` / `Alt+Down` | Move between cells |
+| `Ctrl+N` | Add a cell |
+| `Ctrl+S` | Save a Markdown recipe |
+| `Ctrl+O` | Open a Markdown recipe |
+| `Ctrl+Shift+H` | Toggle the Files and Help sidebar |
+
+## Feedback
+
+If something breaks, open a GitHub issue with your Linux distribution and version, the command you ran, and what you expected to happen. Use a short example with any private paths or values removed.
 
 ## Tests
 
+With pytest installed, run:
+
 ```bash
-pytest -v
+python3 -m pytest -q
 ```
 
 ## TODO

@@ -313,6 +313,7 @@ class LanimretWindow(Adw.ApplicationWindow):
         terminal.connect("child-exited", finished)
         window.present()
         terminal.grab_focus()
+        # PyGObject needs a child-setup data slot even with no child-setup callback.
         terminal.spawn_async(
             Vte.PtyFlags.DEFAULT, self._session.cwd, ["bash", "-c", command], None,
             GLib.SpawnFlags.SEARCH_PATH, None, None, -1, cancellable, spawned, None,
